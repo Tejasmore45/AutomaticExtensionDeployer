@@ -1,0 +1,56 @@
+import express from "express";
+import { createDeployment, getDeploymentStatus, uploadAndDeploy, updateDeploymentStatus } from "../controllers/deploymentController.js";
+import { processDeployment } from "../controllers/deploymentController.js";
+import uploadApp from "../middleware/uploadAppMiddleware.js";
+import Deployment from "../models/Deployment.js";
+
+const router = express.Router();
+
+router.post("/", createDeployment);
+router.post("/run-upload/:id", async (req, res) => {
+    try {
+        const deploymentId = req.params.id;
+        
+        // Verify deployment exists before starting
+        const deployment = await Deployment.findById(deploymentId);
+        if (!deployment) {
+            return res.status(404).json({ 
+                message: "Deployment not found",
+                deploymentId: deploymentId
+            });
+        }
+        
+        // Check if already completed
+        if (deployment.status === "completed") {
+            return res.status(400).json({
+                message: "Deployment already completed",
+                deploymentId: deploymentId,
+                status: deployment.status
+            });
+        }
+        
+        // Start deployment asynchronously (fire and forget)
+        processDeployment(deploymentId).catch(err => {
+            console.error(`Error in background deployment ${deploymentId}:`, err);
+        });
+        
+        res.json({ 
+            message: "Deployment started",
+            deploymentId: deploymentId,
+            currentStatus: deployment.status
+        });
+    } catch (error) {
+        console.error("Error starting deployment:", error);
+        res.status(500).json({ 
+            message: "Error starting deployment",
+            error: error.message
+        });
+    }
+});
+// Combined upload + deploy endpoint
+router.post("/upload-and-deploy", uploadApp.single("bcApp"), uploadAndDeploy);
+router.get("/:id", getDeploymentStatus);
+// Manual status update (useful when BC removes upload session)
+router.patch("/:id/status", updateDeploymentStatus);
+
+export default router;
