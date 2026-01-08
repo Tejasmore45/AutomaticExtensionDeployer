@@ -2,9 +2,42 @@ import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } fro
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { Readable } from "stream";
 
+/**
+ * Extract region code from region string
+ * Handles formats like:
+ * - "eu-north-1" (just code)
+ * - "Europe (Stockholm) eu-north-1" (full name with code)
+ * - "us-east-1" (just code)
+ */
+function getRegionCode(regionString) {
+    if (!regionString) {
+        return "us-east-1"; // Default
+    }
+    
+    // If it's already just a code (matches pattern like "us-east-1", "eu-north-1")
+    if (/^[a-z]+-[a-z]+-\d+$/.test(regionString.trim())) {
+        return regionString.trim();
+    }
+    
+    // Extract region code from full name (e.g., "Europe (Stockholm) eu-north-1" -> "eu-north-1")
+    const match = regionString.match(/([a-z]+-[a-z]+-\d+)/);
+    if (match) {
+        return match[1];
+    }
+    
+    // Fallback to default if can't parse
+    console.warn(`⚠️ Could not parse region from "${regionString}", using default us-east-1`);
+    return "us-east-1";
+}
+
+// Get region code from environment variable
+const regionCode = getRegionCode(process.env.AWS_REGION);
+
+console.log(`🌍 AWS Region: ${regionCode} (from: ${process.env.AWS_REGION || 'default'})`);
+
 // Initialize S3 client
 const s3Client = new S3Client({
-    region: process.env.AWS_REGION || "us-east-1",
+    region: regionCode,
     credentials: {
         accessKeyId: process.env.AWS_ACCESS_KEY_ID,
         secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY

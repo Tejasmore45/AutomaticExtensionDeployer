@@ -54,6 +54,8 @@ router.get("/:id", getDeploymentStatus);
 // Manual status update (useful when BC removes upload session)
 router.patch("/:id/status", updateDeploymentStatus);
 // Wake endpoint for free tier scheduled deployments (called by external cron)
+// Accepts both GET and POST for flexibility (browsers use GET, cron services can use either)
+router.get("/:id/wake", wakeForScheduledDeployment);
 router.post("/:id/wake", wakeForScheduledDeployment);
 
 export default router;
