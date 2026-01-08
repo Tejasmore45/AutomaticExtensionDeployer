@@ -5,17 +5,26 @@ import AdmZip from "adm-zip";
 /*
     Parse .app file to extract extension information
     .app files are ZIP archives containing app.json with extension metadata
+    Can accept either file path (string) or buffer (Buffer)
 */
-export function parseAppFile(filePath) {
+export function parseAppFile(filePathOrBuffer) {
     try {
-        const absolutePath = path.resolve(filePath);
+        let zip;
         
-        if (!fs.existsSync(absolutePath)) {
-            throw new Error(`File not found: ${absolutePath}`);
-        }
+        // Check if it's a Buffer (from S3 or memory)
+        if (Buffer.isBuffer(filePathOrBuffer)) {
+            zip = new AdmZip(filePathOrBuffer);
+        } else {
+            // It's a file path
+            const absolutePath = path.resolve(filePathOrBuffer);
+            
+            if (!fs.existsSync(absolutePath)) {
+                throw new Error(`File not found: ${absolutePath}`);
+            }
 
-        // .app files are ZIP archives
-        const zip = new AdmZip(absolutePath);
+            // .app files are ZIP archives
+            zip = new AdmZip(absolutePath);
+        }
         const zipEntries = zip.getEntries();
 
         // Find app.json entry
@@ -26,7 +35,10 @@ export function parseAppFile(filePath) {
         if (!appJsonEntry) {
             // Fallback: try to extract from filename
             console.log("⚠️ app.json not found in .app file, trying to parse filename");
-            return parseFromFilename(absolutePath);
+            const filename = Buffer.isBuffer(filePathOrBuffer) 
+                ? "extension.app" 
+                : filePathOrBuffer;
+            return parseFromFilename(filename);
         }
 
         // Read app.json
@@ -42,7 +54,10 @@ export function parseAppFile(filePath) {
     } catch (error) {
         console.error("Error parsing .app file:", error.message);
         // Fallback to filename parsing
-        return parseFromFilename(filePath);
+        const filename = Buffer.isBuffer(filePathOrBuffer) 
+            ? "extension.app" 
+            : filePathOrBuffer;
+        return parseFromFilename(filename);
     }
 }
 

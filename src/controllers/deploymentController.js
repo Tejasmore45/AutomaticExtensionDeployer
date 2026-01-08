@@ -8,6 +8,7 @@ import {
 }  from "../utils/bcUpload.js";
 import { parseAppFile } from "../utils/appParser.js";
 import { getCompanyId } from "../utils/bcCompanies.js";
+import { downloadFromS3, fileExistsInS3, isS3Configured } from "../utils/s3Storage.js";
 import fs from "fs";
 import path from "path";
 import Project from "../models/Project.js";
@@ -268,17 +269,38 @@ export async function processDeployment(deploymentId) {
         }
 
         // 3️⃣ Upload extension content
-        // Verify file exists before attempting upload (critical for scheduled deployments)
-        const fileExists = fs.existsSync(deployment.filePath);
-        if (!fileExists) {
-            // Try absolute path
-            const absolutePath = path.resolve(deployment.filePath);
-            const absoluteExists = fs.existsSync(absolutePath);
+        // Check if file exists (S3 or local disk)
+        let filePath = deployment.filePath;
+        let fileExists = false;
+        
+        // Check if it's an S3 path
+        if (filePath && filePath.startsWith("s3://")) {
+            // Extract S3 key from path (format: s3://bucket/key)
+            const s3Key = filePath.replace(/^s3:\/\/[^/]+\//, "");
+            fileExists = await fileExistsInS3(s3Key);
+            if (!fileExists) {
+                deployment.status = "failed";
+                deployment.logs.push(`❌ File not found in S3: ${s3Key}`);
+                deployment.logs.push(`⚠️ File may have been deleted or S3 bucket is misconfigured.`);
+                deployment.logs.push(`💡 Solution: Re-upload the file and try again.`);
+                await deployment.save();
+                return;
+            }
+        } else {
+            // Local file system
+            fileExists = fs.existsSync(filePath);
+            if (!fileExists) {
+                // Try absolute path
+                const absolutePath = path.resolve(filePath);
+                fileExists = fs.existsSync(absolutePath);
+                if (fileExists) {
+                    filePath = absolutePath;
+                }
+            }
             
-            if (!absoluteExists) {
+            if (!fileExists) {
                 deployment.status = "failed";
                 deployment.logs.push(`❌ File not found: ${deployment.filePath}`);
-                deployment.logs.push(`❌ Absolute path checked: ${absolutePath}`);
                 deployment.logs.push(`⚠️ This can happen if the server restarted and files were lost.`);
                 deployment.logs.push(`💡 Solution: Re-upload the file and try again.`);
                 await deployment.save();
@@ -302,11 +324,12 @@ export async function processDeployment(deploymentId) {
         }
 
         try {
+            // Use the resolved filePath (local or S3)
             await uploadExtensionContent(
                 deployment.environmentName,
                 companyId,
                 uploadId,
-                deployment.filePath,
+                filePath,
                 token
             );
 
@@ -653,17 +676,29 @@ export async function uploadAndDeploy(req, res) {
         // Parse .app file to extract extension information
         let extensionInfo = null;
         try {
-            extensionInfo = parseAppFile(req.file.path);
+            // If S3, we need to parse from buffer (already in memory)
+            // If local, parse from file path
+            if (req.file.s3Key) {
+                // File is in S3, parse from buffer (still in memory)
+                extensionInfo = parseAppFile(req.file.buffer);
+            } else {
+                extensionInfo = parseAppFile(req.file.path);
+            }
             console.log("📦 Parsed extension info:", extensionInfo);
         } catch (error) {
             console.error("⚠️ Could not parse .app file:", error.message);
             // Continue without extension info - we'll try to verify by filename if needed
         }
 
+        // Store file path (S3 path or local path)
+        const storedFilePath = req.file.s3Key 
+            ? `s3://${process.env.AWS_S3_BUCKET_NAME}/${req.file.s3Key}`
+            : req.file.path;
+
         // Create deployment record
         const deployment = new Deployment({
             projectId,
-            filePath: req.file.path,
+            filePath: storedFilePath,
             environmentName,
             scheduleTime: isScheduled ? new Date(scheduleTime) : null,
             status: isScheduled ? "scheduled" : "pending",

@@ -1,6 +1,7 @@
 import axios from "axios";
 import fs from "fs";
 import path from "path";
+import { downloadFromS3 } from "./s3Storage.js";
 
 /*
     Try to get existing upload session (if one exists)
@@ -220,16 +221,37 @@ export async function createUploadSession(environmentName, companyId, accessToke
     STEP 2: UPLOAD EXTENSION CONTENT (.app file)
 */
 export async function uploadExtensionContent(environmentName, companyId, uploadId, filePath, accessToken) {
+    let fileData;
 
-    const absolutePath = path.resolve(filePath);
-
-    console.log("FILE PATH:", filePath);
-    console.log("ABSOLUTE PATH:", absolutePath);
-    console.log("FILE EXISTS:", fs.existsSync(absolutePath));
-    console.log("FILE SIZE:", fs.statSync(absolutePath).size);
+    // Check if it's an S3 path
+    if (filePath.startsWith("s3://")) {
+        // Extract S3 key from path (format: s3://bucket/key)
+        const s3Key = filePath.replace(/^s3:\/\/[^/]+\//, "");
+        console.log("📥 Downloading file from S3:", s3Key);
+        
+        try {
+            fileData = await downloadFromS3(s3Key);
+            console.log("✅ File downloaded from S3:", fileData.length, "bytes");
+        } catch (error) {
+            console.error("❌ Error downloading from S3:", error);
+            throw new Error(`Failed to download file from S3: ${error.message}`);
+        }
+    } else {
+        // Local file system
+        const absolutePath = path.resolve(filePath);
+        console.log("FILE PATH:", filePath);
+        console.log("ABSOLUTE PATH:", absolutePath);
+        console.log("FILE EXISTS:", fs.existsSync(absolutePath));
+        
+        if (!fs.existsSync(absolutePath)) {
+            throw new Error(`File not found: ${absolutePath}`);
+        }
+        
+        console.log("FILE SIZE:", fs.statSync(absolutePath).size);
+        fileData = fs.readFileSync(absolutePath);
+    }
 
     try {
-        const fileData = fs.readFileSync(absolutePath);
 
         const url = `https://api.businesscentral.dynamics.com/v2.0/${environmentName}/api/microsoft/automation/v2.0/companies(${companyId})/extensionUpload(${uploadId})/extensionContent`;
         console.log("DEBUG URL:", url);

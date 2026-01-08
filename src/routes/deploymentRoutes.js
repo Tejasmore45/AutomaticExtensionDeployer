@@ -1,7 +1,7 @@
 import express from "express";
 import { createDeployment, getDeploymentStatus, uploadAndDeploy, updateDeploymentStatus, wakeForScheduledDeployment } from "../controllers/deploymentController.js";
 import { processDeployment } from "../controllers/deploymentController.js";
-import uploadApp from "../middleware/uploadAppMiddleware.js";
+import uploadApp, { handleS3Upload } from "../middleware/uploadAppMiddleware.js";
 import Deployment from "../models/Deployment.js";
 
 const router = express.Router();
@@ -48,7 +48,8 @@ router.post("/run-upload/:id", async (req, res) => {
     }
 });
 // Combined upload + deploy endpoint
-router.post("/upload-and-deploy", uploadApp.single("bcApp"), uploadAndDeploy);
+// If S3 is configured, upload to S3 after multer processes the file
+router.post("/upload-and-deploy", uploadApp.single("bcApp"), handleS3Upload, uploadAndDeploy);
 router.get("/:id", getDeploymentStatus);
 // Manual status update (useful when BC removes upload session)
 router.patch("/:id/status", updateDeploymentStatus);
