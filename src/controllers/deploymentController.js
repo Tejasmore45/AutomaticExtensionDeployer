@@ -8,6 +8,8 @@ import {
 }  from "../utils/bcUpload.js";
 import { parseAppFile } from "../utils/appParser.js";
 import { getCompanyId } from "../utils/bcCompanies.js";
+import fs from "fs";
+import path from "path";
 import Project from "../models/Project.js";
 import Deployment from "../models/Deployment.js";
 import { sendDeploymentEmail } from "../utils/email.js";
@@ -266,6 +268,39 @@ export async function processDeployment(deploymentId) {
         }
 
         // 3️⃣ Upload extension content
+        // Verify file exists before attempting upload (critical for scheduled deployments)
+        const fileExists = fs.existsSync(deployment.filePath);
+        if (!fileExists) {
+            // Try absolute path
+            const absolutePath = path.resolve(deployment.filePath);
+            const absoluteExists = fs.existsSync(absolutePath);
+            
+            if (!absoluteExists) {
+                deployment.status = "failed";
+                deployment.logs.push(`❌ File not found: ${deployment.filePath}`);
+                deployment.logs.push(`❌ Absolute path checked: ${absolutePath}`);
+                deployment.logs.push(`⚠️ This can happen if the server restarted and files were lost.`);
+                deployment.logs.push(`💡 Solution: Re-upload the file and try again.`);
+                await deployment.save();
+                
+                // Notify about file loss
+                if (project.notificationEmails && project.notificationEmails.length) {
+                    const subject = `❌ Deployment failed - File not found - ${project.projectName}`;
+                    const text = [
+                        `Deployment failed because the uploaded file was not found.`,
+                        `This can happen if the server restarted.`,
+                        ``,
+                        `Deployment ID: ${deployment._id}`,
+                        `File Path: ${deployment.filePath}`,
+                        ``,
+                        `Please re-upload the file and try again.`
+                    ].join("\n");
+                    await sendDeploymentEmail(project.notificationEmails, subject, text);
+                }
+                return;
+            }
+        }
+
         try {
             await uploadExtensionContent(
                 deployment.environmentName,
@@ -662,6 +697,64 @@ export async function uploadAndDeploy(req, res) {
             return res.status(409).json({ message: "Duplicate entry detected" });
         }
         return res.status(500).json({ message: "Server error" });
+    }
+}
+
+/*
+    Wake endpoint for free tier - triggers scheduler check for scheduled deployments
+    This endpoint should be called by external cron service (e.g., cron-job.org) 
+    before scheduled deployment time to wake up the service
+*/
+export async function wakeForScheduledDeployment(req, res) {
+    try {
+        const deploymentId = req.params.id;
+        const deployment = await Deployment.findById(deploymentId).populate("projectId");
+        
+        if (!deployment) {
+            return res.status(404).json({ message: "Deployment not found" });
+        }
+        
+        const now = new Date();
+        
+        // Check if deployment is due
+        if (deployment.status === "scheduled" && deployment.scheduleTime <= now) {
+            console.log(`⏰ Wake endpoint triggered for scheduled deployment: ${deploymentId} at ${now.toISOString()}`);
+            deployment.status = "pending";
+            deployment.logs.push(`Service woken up by external cron at ${now.toISOString()}`);
+            await deployment.save();
+            
+            // Start deployment asynchronously
+            processDeployment(deploymentId).catch(err => {
+                console.error(`Error in scheduled deployment ${deploymentId}:`, err);
+            });
+            
+            return res.json({ 
+                message: "Deployment triggered successfully",
+                deploymentId: deploymentId,
+                scheduleTime: deployment.scheduleTime,
+                triggeredAt: now.toISOString()
+            });
+        }
+        
+        // Service is awake, scheduler will handle it
+        if (deployment.status === "scheduled") {
+            return res.json({ 
+                message: "Service is awake. Scheduler will start deployment at scheduled time.",
+                deploymentId: deploymentId,
+                scheduleTime: deployment.scheduleTime,
+                currentTime: now.toISOString(),
+                timeUntilDeployment: Math.round((deployment.scheduleTime - now) / 1000 / 60) + " minutes"
+            });
+        }
+        
+        return res.json({ 
+            message: "Deployment is not in scheduled status",
+            deploymentId: deploymentId,
+            currentStatus: deployment.status
+        });
+    } catch (error) {
+        console.error("Error in wake endpoint:", error);
+        return res.status(500).json({ message: "Server error", error: error.message });
     }
 }
 

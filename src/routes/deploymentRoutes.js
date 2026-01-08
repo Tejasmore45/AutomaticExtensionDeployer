@@ -1,5 +1,5 @@
 import express from "express";
-import { createDeployment, getDeploymentStatus, uploadAndDeploy, updateDeploymentStatus } from "../controllers/deploymentController.js";
+import { createDeployment, getDeploymentStatus, uploadAndDeploy, updateDeploymentStatus, wakeForScheduledDeployment } from "../controllers/deploymentController.js";
 import { processDeployment } from "../controllers/deploymentController.js";
 import uploadApp from "../middleware/uploadAppMiddleware.js";
 import Deployment from "../models/Deployment.js";
@@ -52,5 +52,7 @@ router.post("/upload-and-deploy", uploadApp.single("bcApp"), uploadAndDeploy);
 router.get("/:id", getDeploymentStatus);
 // Manual status update (useful when BC removes upload session)
 router.patch("/:id/status", updateDeploymentStatus);
+// Wake endpoint for free tier scheduled deployments (called by external cron)
+router.post("/:id/wake", wakeForScheduledDeployment);
 
 export default router;
