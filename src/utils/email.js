@@ -1,65 +1,29 @@
-import nodemailer from "nodemailer";
+import sgMail from '@sendgrid/mail';
 
-// Simple email utility using SMTP credentials from environment variables
-// Required env vars:
-// - SMTP_HOST
-// - SMTP_PORT
-// - SMTP_USER
-// - SMTP_PASS
-// - SMTP_FROM
+let sendGridConfigured = false;
 
-let transporter = null;
-
-function getTransporter() {
-    if (transporter) return transporter;
-
-    const {
-        SMTP_HOST,
-        SMTP_PORT,
-        SMTP_USER,
-        SMTP_PASS,
-        SMTP_FROM
-    } = process.env;
-
-    if (!SMTP_HOST || !SMTP_PORT || !SMTP_USER || !SMTP_PASS || !SMTP_FROM) {
-        console.warn("⚠️ SMTP env vars not fully configured. Email notifications are disabled.");
-        return null;
+function initSendGrid() {
+    if (sendGridConfigured) return true;
+    
+    const apiKey = process.env.SENDGRID_API_KEY;
+    const fromEmail = process.env.SENDGRID_FROM_EMAIL;
+    
+    if (!apiKey || !fromEmail) {
+        console.warn("⚠️ SendGrid not configured. Set SENDGRID_API_KEY and SENDGRID_FROM_EMAIL in environment variables.");
+        console.warn("⚠️ Email notifications are disabled.");
+        return false;
     }
-
-    transporter = nodemailer.createTransport({
-        host: SMTP_HOST,
-        port: Number(SMTP_PORT),
-        secure: Number(SMTP_PORT) === 465,
-        auth: {
-            user: SMTP_USER,
-            pass: SMTP_PASS
-        },
-        // Add timeout to prevent hanging
-        connectionTimeout: 10000, // 10 seconds
-        greetingTimeout: 10000,
-        socketTimeout: 10000,
-        // Additional options for better reliability
-        tls: {
-            rejectUnauthorized: false // For self-signed certificates (if needed)
-        }
-    });
-
-    // Verify connection on startup
-    transporter.verify().then(() => {
-        console.log("✉️ Email service ready - SMTP connection verified");
-    }).catch((error) => {
-        console.warn("⚠️ Email service configuration issue:", error.message);
-        console.warn("⚠️ Emails may not work. Check SMTP settings in environment variables.");
-    });
-
-    return transporter;
+    
+    sgMail.setApiKey(apiKey);
+    sendGridConfigured = true;
+    console.log("✉️ Email service ready - SendGrid configured");
+    return true;
 }
 
 export async function sendDeploymentEmail(toEmails, subject, text) {
     try {
-        const transport = getTransporter();
-        if (!transport) {
-            console.warn("⚠️ Email not sent - SMTP not configured");
+        if (!initSendGrid()) {
+            console.warn("⚠️ Email not sent - SendGrid not configured");
             return;
         }
 
@@ -69,36 +33,20 @@ export async function sendDeploymentEmail(toEmails, subject, text) {
             return;
         }
 
-        // Add timeout to sendMail operation
-        const sendPromise = transport.sendMail({
-            from: process.env.SMTP_FROM || process.env.SMTP_USER,
-            to: filtered.join(","),
+        const msg = {
+            to: filtered,
+            from: process.env.SENDGRID_FROM_EMAIL,
             subject,
-            text
-        });
+            text,
+        };
 
-        // Wrap with timeout (15 seconds)
-        const timeoutPromise = new Promise((_, reject) => 
-            setTimeout(() => reject(new Error("Email send timeout")), 15000)
-        );
-
-        await Promise.race([sendPromise, timeoutPromise]);
-
+        await sgMail.send(msg);
         console.log("✉️ Deployment email sent to:", filtered.join(","));
     } catch (err) {
-        // More detailed error logging
-        if (err.message.includes("timeout")) {
-            console.error("❌ Error sending deployment email: Connection timeout. Check SMTP settings and network.");
-        } else if (err.code === "EAUTH") {
-            console.error("❌ Error sending deployment email: Authentication failed. Check SMTP_USER and SMTP_PASS.");
-        } else if (err.code === "ECONNECTION") {
-            console.error("❌ Error sending deployment email: Connection failed. Check SMTP_HOST and SMTP_PORT.");
-        } else {
-            console.error("❌ Error sending deployment email:", err.message);
-            console.error("❌ Error details:", err.code || "Unknown");
+        console.error("❌ Error sending deployment email:", err.message);
+        if (err.response) {
+            console.error("❌ SendGrid error details:", err.response.body);
         }
         // Don't throw - email failure shouldn't break deployment
     }
 }
-
-
