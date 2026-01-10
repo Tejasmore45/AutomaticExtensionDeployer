@@ -6,7 +6,7 @@ import {
     deployExtension,
     clearExistingUploadSessions
 }  from "../utils/bcUpload.js";
-import { parseAppFile } from "../utils/appParser.js";
+import { parseAppFile, parseFromFilename } from "../utils/appParser.js";
 import { getCompanyId } from "../utils/bcCompanies.js";
 import { downloadFromS3, fileExistsInS3, isS3Configured } from "../utils/s3Storage.js";
 import fs from "fs";
@@ -678,16 +678,40 @@ export async function uploadAndDeploy(req, res) {
         try {
             // If S3, we need to parse from buffer (already in memory)
             // If local, parse from file path
-            if (req.file.s3Key) {
+            if (req.file.s3Key && req.file.buffer) {
                 // File is in S3, parse from buffer (still in memory)
+                console.log("📦 Parsing .app file from S3 buffer (size:", req.file.buffer.length, "bytes)");
                 extensionInfo = parseAppFile(req.file.buffer);
-            } else {
+            } else if (req.file.path) {
+                // Local file system
                 extensionInfo = parseAppFile(req.file.path);
+            } else if (req.file.originalname) {
+                // Fallback: parse from filename only
+                console.warn("⚠️ Could not parse .app file content, falling back to filename parsing");
+                extensionInfo = parseFromFilename(req.file.originalname);
             }
-            console.log("📦 Parsed extension info:", extensionInfo);
+            
+            if (extensionInfo) {
+                console.log("📦 Parsed extension info:", extensionInfo);
+            }
         } catch (error) {
             console.error("⚠️ Could not parse .app file:", error.message);
-            // Continue without extension info - we'll try to verify by filename if needed
+            // Try to parse from filename as fallback
+            if (req.file && req.file.originalname) {
+                try {
+                    extensionInfo = parseFromFilename(req.file.originalname);
+                    console.log("📦 Parsed extension info from filename:", extensionInfo);
+                } catch (fallbackError) {
+                    console.error("⚠️ Could not parse from filename either:", fallbackError.message);
+                    // Last resort: minimal info from filename
+                    extensionInfo = {
+                        name: req.file.originalname.replace(/\.app$/, ''),
+                        publisher: null,
+                        version: null,
+                        id: null
+                    };
+                }
+            }
         }
 
         // Store file path (S3 path or local path)
@@ -826,6 +850,32 @@ export async function verifyExtensionInstallation(deploymentId) {
 
         // Get access token
         const token = await getAccessToken(project.tenantId, project.clientId, project.clientSecret);
+        
+        // Get company ID (fetch dynamically if not stored)
+        let companyId = project.companyId;
+        if (!companyId) {
+            try {
+                const companyNameToUse = project.companyName || null;
+                console.log(`🔍 Company ID not found for verification. Fetching dynamically...`);
+                const result = await getCompanyId(deployment.environmentName, token, companyNameToUse);
+                if (result.companyId) {
+                    companyId = result.companyId;
+                    // Save for future use
+                    project.companyId = companyId;
+                    await project.save();
+                    console.log(`✅ Company ID fetched and saved: ${companyId}`);
+                } else {
+                    deployment.logs.push(`❌ Could not fetch company ID for verification`);
+                    await deployment.save();
+                    return;
+                }
+            } catch (error) {
+                console.error(`❌ Error fetching company ID for verification: ${error.message}`);
+                deployment.logs.push(`❌ Error fetching company ID: ${error.message}`);
+                await deployment.save();
+                return;
+            }
+        }
         
         // Get extension info from deployment
         const extensionInfo = deployment.extensionInfo;

@@ -13,6 +13,18 @@ export function parseAppFile(filePathOrBuffer) {
         
         // Check if it's a Buffer (from S3 or memory)
         if (Buffer.isBuffer(filePathOrBuffer)) {
+            // Validate buffer is not empty
+            if (filePathOrBuffer.length === 0) {
+                throw new Error("Buffer is empty");
+            }
+            
+            // Check if buffer looks like a ZIP file (first 4 bytes should be ZIP signature)
+            const zipSignature = Buffer.from([0x50, 0x4B, 0x03, 0x04]); // PK..
+            const bufferStart = filePathOrBuffer.slice(0, 4);
+            if (!bufferStart.equals(zipSignature) && !bufferStart.slice(0, 2).equals(Buffer.from([0x50, 0x4B]))) {
+                throw new Error("Buffer does not appear to be a valid ZIP file (missing ZIP signature)");
+            }
+            
             zip = new AdmZip(filePathOrBuffer);
         } else {
             // It's a file path
@@ -33,12 +45,13 @@ export function parseAppFile(filePathOrBuffer) {
         );
 
         if (!appJsonEntry) {
-            // Fallback: try to extract from filename
+            // Fallback: try to extract from filename (if available)
+            if (Buffer.isBuffer(filePathOrBuffer)) {
+                // Can't parse from filename if we only have buffer - will throw error
+                throw new Error("app.json not found in .app file and no filename available for parsing");
+            }
             console.log("⚠️ app.json not found in .app file, trying to parse filename");
-            const filename = Buffer.isBuffer(filePathOrBuffer) 
-                ? "extension.app" 
-                : filePathOrBuffer;
-            return parseFromFilename(filename);
+            return parseFromFilename(filePathOrBuffer);
         }
 
         // Read app.json
@@ -53,11 +66,12 @@ export function parseAppFile(filePathOrBuffer) {
         };
     } catch (error) {
         console.error("Error parsing .app file:", error.message);
-        // Fallback to filename parsing
-        const filename = Buffer.isBuffer(filePathOrBuffer) 
-            ? "extension.app" 
-            : filePathOrBuffer;
-        return parseFromFilename(filename);
+        // Fallback to filename parsing (only if we have a file path, not buffer)
+        if (Buffer.isBuffer(filePathOrBuffer)) {
+            // Can't parse from filename if we only have buffer
+            throw error; // Re-throw original error
+        }
+        return parseFromFilename(filePathOrBuffer);
     }
 }
 
@@ -66,7 +80,7 @@ export function parseAppFile(filePathOrBuffer) {
     Pattern: Publisher_Name_version.app or Name_version.app
     Example: "Default Publisher_Hub Le Bas_1.0.0.12.app"
 */
-function parseFromFilename(filePath) {
+export function parseFromFilename(filePath) {
     const filename = path.basename(filePath, ".app");
     
     // Try to match pattern: Publisher_Name_version

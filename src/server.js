@@ -18,8 +18,19 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 // Middleware
-app.use(cors()); // Allow frontend calls
+// CORS configuration - allow all origins (adjust in production if needed)
+app.use(cors({
+    origin: '*', // Allow all origins (for free tier with dynamic URLs)
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    credentials: false
+}));
+
+// Handle preflight requests for Edge
+app.options('*', cors());
+
 app.use(express.json()); // Parse JSON body
+app.use(express.urlencoded({ extended: true })); // Parse URL-encoded bodies
 
 // Serve static files from uploads directory (if needed for debugging)
 app.use('/uploads', express.static(join(__dirname, '../uploads')));
